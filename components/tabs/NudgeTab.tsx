@@ -6,6 +6,8 @@ import { getDB, NudgeRecord } from '@/lib/db';
 import { queueMutation } from '@/lib/sync';
 import { syncNudges } from '@/lib/pairSync';
 import { Haptics } from '@/lib/haptics';
+import { useDemo } from '@/components/DemoContext';
+import { loadDemoState, sendDemoNudge } from '@/lib/demo-store';
 import { Heart, Sparkles, Send, Clock, Check } from 'lucide-react';
 
 const EMOJI_PRESETS = [
@@ -16,6 +18,7 @@ const EMOJI_PRESETS = [
 ];
 
 export default function NudgeTab() {
+  const { isDemo, partnerName } = useDemo();
   const [nudges, setNudges] = useState<NudgeRecord[]>([]);
   const [selectedEmoji, setSelectedEmoji] = useState(EMOJI_PRESETS[0]);
   const [isSending, setIsSending] = useState(false);
@@ -34,6 +37,27 @@ export default function NudgeTab() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setNudges(loadDemoState().nudges);
+      const handleDemoList = (e: Event) => {
+        const detail = (e as CustomEvent<NudgeRecord[]>).detail;
+        if (detail) setNudges(detail);
+      };
+      const handleDemoNew = (e: Event) => {
+        const newNudge = (e as CustomEvent<NudgeRecord>).detail;
+        if (!newNudge) return;
+        setRipples((prev) => [...prev, Date.now()]);
+        setLastSentText(`${newNudge.sender} sent ${newNudge.emoji} ${newNudge.label}!`);
+        setTimeout(() => setLastSentText(null), 4000);
+      };
+      window.addEventListener('u-demo-nudges', handleDemoList);
+      window.addEventListener('u-demo-new-nudge', handleDemoNew);
+      return () => {
+        window.removeEventListener('u-demo-nudges', handleDemoList);
+        window.removeEventListener('u-demo-new-nudge', handleDemoNew);
+      };
+    }
+
     loadNudges();
     let cleanup: (() => void) | undefined;
 
@@ -53,7 +77,7 @@ export default function NudgeTab() {
     return () => {
       if (cleanup) cleanup();
     };
-  }, []);
+  }, [isDemo]);
 
   const handleSendNudge = async () => {
     Haptics.nudgeSent();
@@ -61,6 +85,14 @@ export default function NudgeTab() {
 
     // Add ripple animation timestamp
     setRipples((prev) => [...prev, Date.now()]);
+
+    if (isDemo) {
+      setLastSentText(`Sent ${selectedEmoji.emoji} Nudge to ${partnerName}!`);
+      setNudges(sendDemoNudge(selectedEmoji.emoji, selectedEmoji.label));
+      setTimeout(() => setIsSending(false), 400);
+      setTimeout(() => setLastSentText(null), 2600);
+      return;
+    }
 
     const newNudge: NudgeRecord = {
       id: `n-${Date.now()}`,
@@ -71,7 +103,7 @@ export default function NudgeTab() {
       viewed: true,
     };
 
-    setLastSentText(`Sent ${selectedEmoji.emoji} Nudge to your partner!`);
+    setLastSentText(`Sent ${selectedEmoji.emoji} Nudge to ${partnerName}!`);
 
     // Optimistic state insert
     setNudges((prev) => [newNudge, ...prev]);
@@ -95,7 +127,9 @@ export default function NudgeTab() {
       <div className="my-4 text-center">
         <span className="text-xs font-semibold text-[#FF8966] tracking-wider uppercase">Instant Connection</span>
         <h1 className="text-2xl font-bold text-[#F6EFE9] mb-1">Nudge</h1>
-        <p className="text-xs text-[#C9B3D1]">One tap to let Alex know they are on your mind</p>
+        <p className="text-xs text-[#C9B3D1]">
+          One tap to let {partnerName} know they are on your mind
+        </p>
       </div>
 
       {/* Main Single-Tap Center Button */}

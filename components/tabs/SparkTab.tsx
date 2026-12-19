@@ -3,9 +3,10 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { getDB, SparkPrompt } from '@/lib/db';
-import { queueMutation } from '@/lib/sync';
 import { syncSparkPrompts, submitSparkAnswer, getActivePairId, fetchAndSaveSpark } from '@/lib/pairSync';
 import { Haptics } from '@/lib/haptics';
+import { useDemo } from '@/components/DemoContext';
+import { loadDemoState, replaceDemoTodaySpark, submitDemoSparkAnswer } from '@/lib/demo-store';
 import { 
   Flame, 
   Lock, 
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 
 export default function SparkTab() {
+  const { isDemo, partnerName } = useDemo();
   const [prompts, setPrompts] = useState<SparkPrompt[]>([]);
   const [loading, setLoading] = useState(true);
   const [answerInput, setAnswerInput] = useState('');
@@ -42,6 +44,17 @@ export default function SparkTab() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setPrompts(loadDemoState().sparkPrompts);
+      setLoading(false);
+      const handleDemo = (e: Event) => {
+        const detail = (e as CustomEvent<SparkPrompt[]>).detail;
+        if (detail) setPrompts(detail);
+      };
+      window.addEventListener('u-demo-spark', handleDemo);
+      return () => window.removeEventListener('u-demo-spark', handleDemo);
+    }
+
     loadSparkData();
     let cleanup: (() => void) | undefined;
     syncSparkPrompts((updated) => {
@@ -60,7 +73,7 @@ export default function SparkTab() {
     return () => {
       if (cleanup) cleanup();
     };
-  }, []);
+  }, [isDemo]);
 
   const todayStr = new Date().toISOString().split('T')[0];
   const defaultPrompt: SparkPrompt = {
@@ -81,6 +94,11 @@ export default function SparkTab() {
     const text = answerInput.trim();
     setAnswerInput('');
 
+    if (isDemo) {
+      setPrompts(submitDemoSparkAnswer(activePrompt.id, text));
+      return;
+    }
+
     const updated = await submitSparkAnswer(activePrompt.id, text);
     if (updated) {
       setPrompts((prev) =>
@@ -93,13 +111,18 @@ export default function SparkTab() {
     Haptics.lightTap();
     setGeneratingAi(true);
     try {
-      const res = await fetch('/api/generate-daily', { method: 'POST' });
+      const endpoint = isDemo ? '/api/demo-generate' : '/api/generate-daily';
+      const res = await fetch(endpoint, { method: 'POST' });
       const data = await res.json();
       if (!res.ok || data.error) {
         alert(data.error || 'Failed to generate AI content');
         return;
       }
       if (data.spark) {
+        if (isDemo) {
+          setPrompts(replaceDemoTodaySpark(data.spark.question, data.spark.category));
+          return;
+        }
         const pairId = await getActivePairId();
         if (pairId) {
           const freshPrompts = await fetchAndSaveSpark(pairId);
@@ -187,7 +210,9 @@ export default function SparkTab() {
                   </div>
 
                   <div className="bg-[#1F1324]/80 p-4 rounded-2xl border border-[#4F3C59]">
-                    <span className="text-[11px] font-bold text-[#C9B3D1] block mb-1 uppercase tracking-wider">Partner's Answer</span>
+                    <span className="text-[11px] font-bold text-[#C9B3D1] block mb-1 uppercase tracking-wider">
+                      {isDemo ? `${partnerName}'s Answer` : "Partner's Answer"}
+                    </span>
                     <p className="text-sm text-[#F6EFE9]">{activePrompt.partnerAnswer || 'No answer submitted'}</p>
                   </div>
                 </div>
@@ -211,9 +236,13 @@ export default function SparkTab() {
                   <div className="inline-flex p-2.5 bg-[#FF8966]/10 text-[#FF8966] rounded-full mb-1">
                     <Lock className="w-5 h-5" />
                   </div>
-                  <h4 className="text-sm font-bold text-[#F6EFE9]">Waiting for partner to answer</h4>
+                  <h4 className="text-sm font-bold text-[#F6EFE9]">
+                    Waiting for {isDemo ? partnerName : 'partner'} to answer
+                  </h4>
                   <p className="text-xs text-[#C9B3D1] max-w-xs mx-auto">
-                    Answers remain sealed privately until both of you complete today's prompt.
+                    {isDemo
+                      ? `Watch this card unlock as soon as ${partnerName}'s reply arrives.`
+                      : "Answers remain sealed privately until both of you complete today's prompt."}
                   </p>
                 </div>
               </motion.div>
@@ -240,6 +269,39 @@ export default function SparkTab() {
               </form>
             )}
           </motion.div>
+
+          {/* Past revealed Spark history */}
+          {isDemo && prompts.filter((p) => p.id !== activePrompt.id && p.revealed).length > 0 && (
+            <div className="space-y-3 pt-2">
+              <span className="text-[11px] font-bold text-[#C9B3D1] uppercase tracking-wider px-1 block">
+                Recent Sparks
+              </span>
+              {prompts
+                .filter((p) => p.id !== activePrompt.id && p.revealed)
+                .map((past) => (
+                  <div
+                    key={past.id}
+                    className="bg-[#372A3E]/70 border border-[#4F3C59] rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[10px] text-[#C9B3D1]">
+                      <span className="text-[#FF8966] font-semibold">{past.category}</span>
+                      <span>{past.date}</span>
+                    </div>
+                    <p className="text-sm font-bold text-[#F6EFE9] leading-snug">&ldquo;{past.question}&rdquo;</p>
+                    <div className="grid grid-cols-1 gap-2 pt-1">
+                      <div className="bg-[#1F1324]/70 rounded-xl px-3 py-2 text-xs">
+                        <span className="text-[10px] font-bold text-[#FF8966] uppercase tracking-wider mr-1.5">You:</span>
+                        <span className="text-[#F6EFE9]">{past.userAnswer}</span>
+                      </div>
+                      <div className="bg-[#1F1324]/70 rounded-xl px-3 py-2 text-xs">
+                        <span className="text-[10px] font-bold text-[#C9B3D1] uppercase tracking-wider mr-1.5">{partnerName}:</span>
+                        <span className="text-[#F6EFE9]">{past.partnerAnswer}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       ) : null}
     </div>

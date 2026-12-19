@@ -10,7 +10,10 @@ export default async function Home() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user) redirect('/login');
+  if (!user) {
+    // Public portfolio demo mode — zero auth required, zero production writes
+    return <NavigationShell mode="demo" />;
+  }
 
   // ── 1. Check if user is a couple member (creator or partner) ──
   const { data: pairs } = await supabase

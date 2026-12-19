@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UserProfileInfo } from './TopHeaderBar';
+import { useDemo } from './DemoContext';
+import { DEMO_COUPLE } from '@/lib/demo-data';
 import { Haptics } from '@/lib/haptics';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
@@ -140,6 +142,7 @@ export default function ProfileDrawer({
   activeSpace,
 }: ProfileDrawerProps) {
   const router = useRouter();
+  const { isDemo, exitDemoToLogin } = useDemo();
   const [loggingOut, setLoggingOut] = useState(false);
   const [connectedPartner, setConnectedPartner] = useState<MemberProfile | null>(null);
   const [partnerInviteCode, setPartnerInviteCode] = useState('');
@@ -149,6 +152,20 @@ export default function ProfileDrawer({
 
   useEffect(() => {
     if (!isOpen) return;
+
+    if (isDemo) {
+      setConnectedPartner({
+        id: DEMO_COUPLE.partner.id,
+        displayName: DEMO_COUPLE.partner.name,
+        avatarUrl: '',
+        roleLabel: DEMO_COUPLE.partner.roleLabel,
+      });
+      setPartnerInviteCode('DEMO-PAIR');
+      setFriendInviteCode('DEMO-FRND');
+      setPartnerInviteUrl('');
+      setFriendInviteUrl('');
+      return;
+    }
 
     const fetchProfileAndPair = async () => {
       const { data: userData } = await supabase.auth.getUser();
@@ -234,10 +251,14 @@ export default function ProfileDrawer({
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [isOpen, activeSpace]);
+  }, [isOpen, activeSpace, isDemo]);
 
   const handleSignOut = async () => {
     Haptics.lightTap();
+    if (isDemo) {
+      exitDemoToLogin();
+      return;
+    }
     setLoggingOut(true);
     try {
       await supabase.auth.signOut();
@@ -385,12 +406,16 @@ export default function ProfileDrawer({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#C9B3D1] uppercase tracking-wider">Invite Links</span>
-                <button
-                  onClick={() => { onClose(); router.push('/invite'); }}
-                  className="text-[10px] font-bold text-[#FF8966] hover:underline cursor-pointer"
-                >
-                  Open Full Invite Page →
-                </button>
+                {isDemo ? (
+                  <span className="text-[10px] font-bold text-[#C9B3D1]/70">Preview only</span>
+                ) : (
+                  <button
+                    onClick={() => { onClose(); router.push('/invite'); }}
+                    className="text-[10px] font-bold text-[#FF8966] hover:underline cursor-pointer"
+                  >
+                    Open Full Invite Page →
+                  </button>
+                )}
               </div>
 
               {/* Partner invite */}
@@ -423,7 +448,13 @@ export default function ProfileDrawer({
               className="w-full py-3.5 bg-gradient-to-r from-red-500/20 to-red-600/20 border border-red-500/40 text-red-300 font-bold text-xs rounded-2xl hover:bg-red-500/30 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span>{loggingOut ? 'Signing out...' : 'Sign Out / Switch Account'}</span>
+              <span>
+                {isDemo
+                  ? 'Exit Demo & Sign In'
+                  : loggingOut
+                  ? 'Signing out...'
+                  : 'Sign Out / Switch Account'}
+              </span>
             </button>
           </motion.div>
         </motion.div>

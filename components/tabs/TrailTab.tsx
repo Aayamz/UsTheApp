@@ -7,6 +7,9 @@ import { queueMutation } from '@/lib/sync';
 import { syncTrailEntries } from '@/lib/pairSync';
 import { Haptics } from '@/lib/haptics';
 import { supabase } from '@/lib/supabase';
+import { useDemo } from '@/components/DemoContext';
+import { DEMO_SAMPLE_IMAGES } from '@/lib/demo-data';
+import { addDemoTrailEntry, loadDemoState, toggleDemoTrailLike } from '@/lib/demo-store';
 import { 
   Plus, 
   Calendar, 
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 
 export default function TrailTab() {
+  const { isDemo } = useDemo();
   const [entries, setEntries] = useState<TrailEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -47,6 +51,17 @@ export default function TrailTab() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setEntries(loadDemoState().trailEntries);
+      setLoading(false);
+      const handleDemo = (e: Event) => {
+        const detail = (e as CustomEvent<TrailEntry[]>).detail;
+        if (detail) setEntries(detail);
+      };
+      window.addEventListener('u-demo-trail', handleDemo);
+      return () => window.removeEventListener('u-demo-trail', handleDemo);
+    }
+
     loadTrailData();
     let cleanup: (() => void) | undefined;
     syncTrailEntries((updated) => {
@@ -59,10 +74,15 @@ export default function TrailTab() {
     return () => {
       if (cleanup) cleanup();
     };
-  }, []);
+  }, [isDemo]);
 
   const handleLike = async (id: string, currentLikes: number, currentlyLiked?: boolean) => {
     Haptics.lightTap();
+    if (isDemo) {
+      setEntries(toggleDemoTrailLike(id));
+      return;
+    }
+
     const isLiked = !currentlyLiked;
     const updatedLikes = isLiked ? currentLikes + 1 : Math.max(0, currentLikes - 1);
 
@@ -87,6 +107,35 @@ export default function TrailTab() {
     if (!newTitle.trim()) return;
 
     Haptics.lightTap();
+
+    if (isDemo) {
+      const demoEntry: TrailEntry = {
+        id: `demo-t-${Date.now()}`,
+        type: newType,
+        title: newTitle.trim(),
+        description: newDesc.trim() || undefined,
+        location: newLocation.trim() || undefined,
+        imageUrl: newImage.trim() || DEMO_SAMPLE_IMAGES[0],
+        date: new Date().toISOString(),
+        partner: 'You',
+        likesCount: 1,
+        likedByMe: true,
+        countdownTarget:
+          newType === 'countdown'
+            ? countdownDate
+              ? new Date(countdownDate).toISOString()
+              : new Date(Date.now() + 14 * 86400000).toISOString()
+            : undefined,
+      };
+      setEntries(addDemoTrailEntry(demoEntry));
+      setShowAddModal(false);
+      setNewTitle('');
+      setNewDesc('');
+      setNewLocation('');
+      setNewImage('');
+      return;
+    }
+
     const { data: authData } = await supabase.auth.getUser();
     const currentUserId = authData?.user?.id;
 
@@ -115,12 +164,14 @@ export default function TrailTab() {
     await queueMutation('trail_entries', 'insert', newEntry);
   };
 
-  const sampleImages = [
-    'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1522673607200-164d1b6ce486?w=800&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=800&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=800&auto=format&fit=crop&q=80'
-  ];
+  const sampleImages = isDemo
+    ? DEMO_SAMPLE_IMAGES
+    : [
+        'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&auto=format&fit=crop&q=80',
+        'https://images.unsplash.com/photo-1522673607200-164d1b6ce486?w=800&auto=format&fit=crop&q=80',
+        'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=800&auto=format&fit=crop&q=80',
+        'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=800&auto=format&fit=crop&q=80'
+      ];
 
   return (
     <div className="flex-1 overflow-y-auto pb-24 safe-pt px-4 max-w-md mx-auto w-full">

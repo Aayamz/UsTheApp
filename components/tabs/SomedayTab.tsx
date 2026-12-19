@@ -7,6 +7,8 @@ import { queueMutation } from '@/lib/sync';
 import { syncSomedayCapsules } from '@/lib/pairSync';
 import { Haptics } from '@/lib/haptics';
 import { supabase } from '@/lib/supabase';
+import { useDemo } from '@/components/DemoContext';
+import { addDemoCapsule, loadDemoState, unlockDemoCapsule } from '@/lib/demo-store';
 import { 
   Lock, 
   Unlock, 
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 
 export default function SomedayTab() {
+  const { isDemo } = useDemo();
   const [capsules, setCapsules] = useState<SomedayCapsule[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -47,6 +50,17 @@ export default function SomedayTab() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setCapsules(loadDemoState().somedayCapsules);
+      setLoading(false);
+      const handleDemo = (e: Event) => {
+        const detail = (e as CustomEvent<SomedayCapsule[]>).detail;
+        if (detail) setCapsules(detail);
+      };
+      window.addEventListener('u-demo-someday', handleDemo);
+      return () => window.removeEventListener('u-demo-someday', handleDemo);
+    }
+
     supabase.auth.getUser().then(({ data }) => {
       if (data?.user?.id) setCurrentUserId(data.user.id);
     });
@@ -68,7 +82,7 @@ export default function SomedayTab() {
     return () => {
       if (cleanup) cleanup();
     };
-  }, []);
+  }, [isDemo]);
 
   const formatSealedBy = (sealedBy?: string) => {
     if (!sealedBy) return 'Partner';
@@ -110,6 +124,21 @@ export default function SomedayTab() {
       ],
     };
 
+    if (isDemo) {
+      const demoCapsule: SomedayCapsule = {
+        ...newCapsule,
+        id: `demo-c-${Date.now()}`,
+        sealedBy: 'You',
+      };
+      setCapsules(addDemoCapsule(demoCapsule));
+      setShowCreateModal(false);
+      setTitle('');
+      setContent('');
+      setUnlockDateStr('');
+      setEventName('');
+      return;
+    }
+
     setCapsules((prev) => [...prev, newCapsule]);
     setShowCreateModal(false);
     setTitle('');
@@ -124,6 +153,12 @@ export default function SomedayTab() {
 
   const handleUnlockTap = async (capsule: SomedayCapsule) => {
     Haptics.capsuleUnlock();
+
+    if (isDemo) {
+      setOpenedCapsuleId(capsule.id);
+      setCapsules(unlockDemoCapsule(capsule.id));
+      return;
+    }
 
     const updatedCapsule = { ...capsule, isUnlocked: true };
     setOpenedCapsuleId(capsule.id);

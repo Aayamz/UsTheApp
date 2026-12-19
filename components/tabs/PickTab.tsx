@@ -8,6 +8,8 @@ import { getDB, PickCard, PickSwipe } from '@/lib/db';
 import { queueMutation } from '@/lib/sync';
 import { syncPickSwipes } from '@/lib/pairSync';
 import { Haptics } from '@/lib/haptics';
+import { useDemo } from '@/components/DemoContext';
+import { addDemoPickCards, loadDemoState, recordDemoSwipe } from '@/lib/demo-store';
 import { 
   Heart, 
   X, 
@@ -30,6 +32,7 @@ const DECKS: { id: DeckType; label: string; icon: React.ComponentType<{ classNam
 ];
 
 export default function PickTab() {
+  const { isDemo, partnerName } = useDemo();
   const [activeDeck, setActiveDeck] = useState<DeckType>('food');
   const [cards, setCards] = useState<PickCard[]>([]);
   const [swipes, setSwipes] = useState<Record<string, PickSwipe>>({});
@@ -39,6 +42,18 @@ export default function PickTab() {
   const [showMatchesModal, setShowMatchesModal] = useState(false);
 
   const loadDeckData = async () => {
+    if (isDemo) {
+      const state = loadDemoState();
+      const deckCards = state.pickCards.filter((c) => c.deck === activeDeck);
+      const swipeMap = state.pickSwipes;
+      setCards(deckCards);
+      setSwipes(swipeMap);
+      setMatchedList(state.pickCards.filter((c) => swipeMap[c.id]?.matched));
+      const firstUnswiped = deckCards.findIndex((c) => !swipeMap[c.id]?.userSwipe);
+      setCurrentIndex(firstUnswiped >= 0 ? firstUnswiped : deckCards.length);
+      return;
+    }
+
     try {
       const db = await getDB();
       const allCards = await db.getAllFromIndex('pick_cards', 'by-deck', activeDeck);
@@ -74,6 +89,39 @@ export default function PickTab() {
 
   useEffect(() => {
     loadDeckData();
+
+    if (isDemo) {
+      const handleDemoSwipes = (e: Event) => {
+        const updated = (e as CustomEvent<Record<string, PickSwipe>>).detail;
+        if (!updated) return;
+        setSwipes(updated);
+        const state = loadDemoState();
+        setMatchedList(state.pickCards.filter((c) => updated[c.id]?.matched));
+      };
+      const handleDemoMatch = (e: Event) => {
+        const cardId = (e as CustomEvent<string>).detail;
+        const card = loadDemoState().pickCards.find((c) => c.id === cardId);
+        if (card) {
+          Haptics.pickMatch();
+          setMatchCard(card);
+        }
+      };
+      const handleDemoCards = (e: Event) => {
+        const updatedCards = (e as CustomEvent<PickCard[]>).detail;
+        if (!updatedCards) return;
+        setCards(updatedCards.filter((c) => c.deck === activeDeck));
+      };
+
+      window.addEventListener('u-demo-pick-swipes', handleDemoSwipes);
+      window.addEventListener('u-demo-pick-match', handleDemoMatch);
+      window.addEventListener('u-demo-pick-cards', handleDemoCards);
+      return () => {
+        window.removeEventListener('u-demo-pick-swipes', handleDemoSwipes);
+        window.removeEventListener('u-demo-pick-match', handleDemoMatch);
+        window.removeEventListener('u-demo-pick-cards', handleDemoCards);
+      };
+    }
+
     let cleanup: (() => void) | undefined;
 
     syncPickSwipes(
@@ -96,7 +144,7 @@ export default function PickTab() {
     return () => {
       if (cleanup) cleanup();
     };
-  }, [activeDeck]);
+  }, [activeDeck, isDemo]);
 
   const currentCard = cards[currentIndex];
 
@@ -143,6 +191,21 @@ export default function PickTab() {
     if (!currentCard) return;
 
     Haptics.lightTap();
+
+    if (isDemo) {
+      const { swipes: updatedSwipes, matched } = recordDemoSwipe(currentCard.id, direction);
+      setSwipes(updatedSwipes);
+      if (matched) {
+        Haptics.pickMatch();
+        setMatchCard(currentCard);
+        setMatchedList((prev) => [...prev.filter((c) => c.id !== currentCard.id), currentCard]);
+      }
+      setTimeout(() => {
+        setCurrentIndex((prev) => prev + 1);
+        api.start({ x: 0, y: 0, rotate: 0, scale: 1, immediate: true });
+      }, 200);
+      return;
+    }
 
     const existingSwipe = swipes[currentCard.id] || { cardId: currentCard.id, matched: false, timestamp: new Date().toISOString() };
     const isMatch = direction === 'right' && existingSwipe.partnerSwipe === 'right';
@@ -193,13 +256,32 @@ export default function PickTab() {
     Haptics.lightTap();
     setGeneratingAi(true);
     try {
-      const res = await fetch('/api/generate-daily', { method: 'POST' });
+      const endpoint = isDemo ? '/api/demo-generate' : '/api/generate-daily';
+      const res = await fetch(endpoint, { method: 'POST' });
       const data = await res.json();
       if (!res.ok || data.error) {
         alert(data.error || 'Failed to generate AI cards');
         return;
       }
       if (data.pick_cards && data.pick_cards.length > 0) {
+        if (isDemo) {
+          const freshCards: PickCard[] = data.pick_cards.map((card: any) => {
+            const deckKey = (card.deck || 'food') as DeckType;
+            return {
+              id: card.id || `demo-p-${deckKey}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              deck: deckKey,
+              title: card.title,
+              description: card.description,
+              image: card.image || FALLBACK_DECK_IMAGES[deckKey] || FALLBACK_DECK_IMAGES.food,
+              tags: card.tags || ['AI Suggested'],
+              rating: '4.9 ★',
+            };
+          });
+          addDemoPickCards(freshCards);
+          await loadDeckData();
+          return;
+        }
+
         const db = await getDB();
         for (const card of data.pick_cards) {
           const deckKey = (card.deck || 'food') as DeckType;
@@ -337,7 +419,9 @@ export default function PickTab() {
                 <div className="text-[11px] text-[#C9B3D1]/60 flex items-center justify-between pt-2 border-t border-[#4F3C59]/40">
                   <span>Swipe Right to Like • Left to Pass</span>
                   {swipes[currentCard.id]?.partnerSwipe === 'right' && (
-                    <span className="text-[#FF8966] font-bold animate-pulse">Partner liked this! 💕</span>
+                    <span className="text-[#FF8966] font-bold animate-pulse">
+                      {isDemo ? `${partnerName} liked this! 💕` : 'Partner liked this! 💕'}
+                    </span>
                   )}
                 </div>
               </div>

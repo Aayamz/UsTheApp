@@ -23,8 +23,14 @@ export default async function LoginPage({
         </p>
       )}
 
-      <div className="w-full max-w-xs">
+      <div className="w-full max-w-xs space-y-3">
         <GoogleSignInButton next={params.next ?? '/'} />
+        <a
+          href="/"
+          className="inline-block text-xs text-[#C9B3D1] hover:text-[#FF8966] transition-colors underline underline-offset-4"
+        >
+          Try the interactive demo
+        </a>
       </div>
     </div>
   );
