@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import BottomTabBar, { TabType } from './BottomTabBar';
 import TopHeaderBar, { UserProfileInfo } from './TopHeaderBar';
 import ProfileDrawer, { GroupSpace } from './ProfileDrawer';
+import PhoneFrame from './PhoneFrame';
 import { DemoProvider } from './DemoContext';
 import TrailTab from './tabs/TrailTab';
 import SparkTab from './tabs/SparkTab';
@@ -202,7 +203,14 @@ export default function NavigationShell({ mode = 'live' }: NavigationShellProps)
       userName={currentUser.name}
       partnerName={partnerNameState}
     >
-      <div className="relative h-full w-full bg-[#1F1324] text-[#F6EFE9] flex flex-col justify-between overflow-hidden">
+      <PhoneFrame
+        caption={
+          isDemo
+            ? 'A private companion app for two — explore the live demo with sample data right inside.'
+            : 'A private companion app for two, framed at mobile size on desktop.'
+        }
+      >
+        <div className="relative h-full w-full bg-[#1F1324] text-[#F6EFE9] flex flex-col justify-between overflow-hidden">
         {/* Top Header Bar */}
         <TopHeaderBar
           user={currentUser}
@@ -292,7 +300,8 @@ export default function NavigationShell({ mode = 'live' }: NavigationShellProps)
             setProfileOpen(false);
           }}
         />
-      </div>
+        </div>
+      </PhoneFrame>
     </DemoProvider>
   );
 }
